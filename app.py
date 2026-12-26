@@ -2,17 +2,20 @@
 import base64
 from itertools import combinations
 from pathlib import Path
+import json
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="CourtChem", page_icon="🏀", layout="wide")
 
 GOLD, BLUE, BG, CARD, LINE = "#FFC72C", "#1D428A", "#0F172A", "#1E293B", "#334155"
 TEXT, MUTED, GOOD, BAD = "#F8FAFC", "#94A3B8", "#4ADE80", "#FB7185"
 # data name -> display name. These are two different players.
+IDS = {'B. Podziemski': 1641764, 'D. Green': 203110, 'Stephen Curry': 201939, 'G. Payton II': 1627780, 'G. Santos': 1630611, 'M. Moody': 1630541, 'D. Melton': 1629001, 'Q. Post': 1642366, 'J. Butler III': 202710, 'W. Richard': 1642954, 'P. Spencer': 1630311, 'A. Horford': 201143, 'B. Hield': 1627741, 'J. Kuminga': 1630228, 'K. Porziņģis': 204001, 'T. Jackson-Davis': 1631218, 'L. Cryer': 1643018, 'M. Leons': 1642502, 'N. Williams': 1631466, 'Seth Curry': 203552, 'O. Yurtseven': 1630209, 'C. Bassey': 1629646, 'St. Curry': 201939}
 RENAME = {"S. Curry": "Stephen Curry", "S. Curry (2)": "Seth Curry"}
 # key: (label, higher is better)
 METRICS = {"assist": ("Ball movement", True), "three": ("3PT volume", True), "rim": ("Rim pressure", True),
@@ -229,39 +232,77 @@ def jobs_for(picks, needs):
     return [JOBS[m] for m in used]
 
 
-def thesis(five, needs, bench):
-    v = lineup(five)
-    a, b = max(combinations(five, 2), key=lambda p: synergy(*p))
-    weak = min(METRICS, key=lambda m: edge(v, m))
-    text = f"**{a} and {b}** are the strongest link ({synergy(a, b):+.1f} net per 100 chances against the team). "
-    text += (f"The trade-off is **{METRICS[weak][0].lower()}**, below team average. " if edge(v, weak) < 0
-             else "No tracked skill is below team average. ")
-    if bench:
-        drop = {}
-        for p in five:
-            drop[p] = fit(v, needs) - max(fit(lineup(tuple(sorted(set(five) - {p} | {q}))), needs) for q in bench)
-        key = max(drop, key=drop.get)
-        if drop[key] > 0:
-            text += f"Hardest to replace: **{key}**. The best swap for him costs {drop[key]:.0f} fit points."
-    return text
-
-
-def strip(five):
-    html = ""
-    for p in five:
-        path = Path("headshots") / f"{p}.png"
-        if path.exists():
-            art = f'<img src="data:image/png;base64,{base64.b64encode(path.read_bytes()).decode()}">'
-        else:
-            art = f'<div class="ini">{"".join(w[0] for w in p.split()[:2])}</div>'
-        best = max((q for q in five if q != p), key=lambda q: synergy(p, q))
-        html += f'<div class="pl">{art}<div class="name">{p}<small>Best with {best}</small></div></div>'
-    st.markdown(f'<div class="strip">{html}</div>', unsafe_allow_html=True)
-
-
 def stats(items):
     st.markdown('<div class="stats">' + "".join(f'<div><span class="num">{v}</span>{k}</div>' for k, v in items)
                 + "</div>", unsafe_allow_html=True)
+
+
+# ---------- live swap board ----------
+@st.cache_data
+def five_data():
+    return {"|".join(f): measure(has(f)) for f in FIVES}
+
+
+def headshot(p):
+    local = Path("headshots") / f"{p}.png"
+    if local.exists():
+        return "data:image/png;base64," + base64.b64encode(local.read_bytes()).decode()
+    return f"https://cdn.nba.com/headshots/nba/latest/1040x760/{IDS[p]}.png" if p in IDS else ""
+
+
+def board(five, needs, available):
+    data = {"five": list(five), "needs": needs, "avail": available, "team": TEAM,
+            "sd": {m: float(np.std([p[m] for p in PAIRS.values()])) or 1 for m in METRICS},
+            "sign": {m: 1 if METRICS[m][1] else -1 for m in METRICS},
+            "pairs": {"|".join(sorted(p)): PAIRS[p] | {"syn": synergy(*p)} for p in PAIRS},
+            "fives": five_data(), "img": {p: headshot(p) for p in available}}
+    html = Path("board.html").read_text().replace("__DATA__", json.dumps(data, default=float))
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=1150)
+    else:
+        components.html(html, height=1150, scrolling=True)
+
+
+# ---------- substitution check ----------
+@st.cache_data
+def sub_check():
+    """In the last 27 games, did each substitution move the style the way earlier games suggested?"""
+    ev = pd.read_csv("events.csv")
+    games = ev["game"].to_numpy()
+    early = np.isin(games, np.sort(np.unique(games))[:55])
+    cols = {"Three-point share": "three", "Turnover rate": "turnover", "Rim share": "rim"}
+
+    def rates(mask):
+        n, shot, _, rim, three, _, tov, _ = OFF[mask].sum(0)
+        return {"three": three / max(shot, 1), "turnover": tov / max(n, 1), "rim": rim / max(shot, 1)}, n
+
+    pair = {frozenset(p): rates(early & has(p)) for p in combinations(ROSTER, 2)}
+    base = rates(early)[0]
+
+    def expected(five, m):
+        vals = [pair[frozenset(p)] for p in combinations(five, 2)]
+        return np.mean([(v[m] * n + base[m] * 300) / (n + 300) for v, n in vals])
+
+    mine = ev[(ev["warriors"] == 1) & ~early].copy()
+    mine["five"] = mine["players"].apply(lambda s: tuple(sorted(RENAME.get(p, p) for p in s.split("|"))))
+    mine["stint"] = ((mine["five"] != mine["five"].shift()) | (mine["game"] != mine["game"].shift())).cumsum()
+    st_ = mine.groupby("stint").agg(game=("game", "first"), five=("five", "first"), n=("chance" if "chance" in mine else "shot", "size"),
+                                    shot=("shot", "sum"), three=("three", "sum"), rim=("rim", "sum"), turnover=("turnover", "sum"))
+    st_ = st_[(st_.n >= 5) & st_.five.apply(lambda f: len(f) == 5 and set(f) <= set(ROSTER))]
+    out = []
+    for label, m in cols.items():
+        hit = total = 0
+        for a, b in zip(st_.itertuples(), st_.iloc[1:].itertuples()):
+            if a.game != b.game or a.five == b.five:
+                continue
+            guess = expected(b.five, m) - expected(a.five, m)
+            den = "n" if m == "turnover" else "shot"
+            real = getattr(b, m) / max(getattr(b, den), 1) - getattr(a, m) / max(getattr(a, den), 1)
+            if abs(guess) >= .01 and real != 0:
+                total += 1
+                hit += (guess > 0) == (real > 0)
+        out.append((label, hit, total))
+    return out
 
 
 # ---------- page ----------
@@ -271,57 +312,43 @@ TEAM, PAIRS = pair_table()
 for key, value in dict(margin=-10, minutes=5, defense="Not sure").items():
     st.session_state.setdefault(key, value)
 
-with st.sidebar:
-    st.header("Game situation")
-    margin = st.slider("Score difference (negative = behind)", -30, 30, key="margin")
-    minutes = st.slider("Minutes left", 0, 48, key="minutes")
-    defense = st.selectbox("Opponent defense", list(DEF), key="defense")
-    out = st.multiselect("Unavailable players", ROSTER)
+st.title("CourtChem")
+with st.container(border=True):
+    for col, name in zip(st.columns(4), PRESETS):
+        col.button(name, on_click=apply, args=(name,), width="stretch")
+    a, b, c, d = st.columns(4)
+    margin = a.slider("Score (negative = behind)", -30, 30, key="margin")
+    minutes = b.slider("Minutes left", 0, 48, key="minutes")
+    defense = c.selectbox("Their defense", list(DEF), key="defense")
+    out = d.multiselect("Unavailable", ROSTER)
     state, base = game_state(margin, minutes)
     auto = list(dict.fromkeys(base + DEF[defense]))
-    needs = st.multiselect("Priority skills", list(METRICS), default=auto, format_func=lambda m: METRICS[m][0],
-                           key=f"needs-{'-'.join(auto)}") or ["scoring"]
-
-st.title("CourtChem")
+    with st.expander(f"{state}. Change what we need"):
+        needs = st.multiselect("Priority skills", list(METRICS), default=auto, format_func=lambda m: METRICS[m][0],
+                               key=f"needs-{'-'.join(auto)}") or ["scoring"]
 coach, explore, proof = st.tabs(["Coach Mode", "Explore Players", "Does it hold up?"])
 
 with coach:
-    st.write("What problem are you solving right now? Pick one, or set the game in the sidebar.")
-    for col, name in zip(st.columns(4), PRESETS):
-        col.button(name, on_click=apply, args=(name,))
     available = [p for p in ROSTER if p not in out]
     if len(available) < 5:
         st.warning("Fewer than five players are available. Remove someone from the unavailable list.")
     else:
         picks = recommend(available, needs)
         labels = jobs_for(picks, needs)
-        i = labels.index(st.radio("Three ways to solve it", labels, horizontal=True))
-        five = picks[i]
-        vals = lineup(five)
-        st.subheader(f"{labels[i]}: {state.lower()}")
-        st.write("Chosen for " + ", ".join(METRICS[m][0].lower() for m in needs) + ".")
-        strip(five)
-        stats([("Fit score (team = 50)", f"{fit(vals, needs):.0f}"), ("Pair chemistry", f"{chemistry(five):+.1f}"),
-               ("Points per 100", f"{vals['scoring']:.0f}"), ("Allowed per 100", f"{vals['allowed']:.0f}"),
-               ("Chances as this five", vals["n"])])
-        bench = [p for p in available if p not in five]
-        st.markdown(thesis(five, needs, bench))
-        left, right = st.columns([3, 2])
-        left.plotly_chart(court(five), width="stretch")
-        right.plotly_chart(radar(five), width="stretch")
-        st.caption("Court spots are for layout, not positions. Lineup numbers are estimates from small samples. "
-                   "Defense-to-skill links are coaching rules of thumb.")
-        if bench:
-            st.subheader("Try a swap")
-            x, y = st.columns(2)
-            leaving = x.selectbox("Take out", five)
-            coming = y.selectbox("Bring in", bench)
-            new = tuple(sorted(set(five) - {leaving} | {coming}))
-            w = lineup(new)
-            stats([("Fit change", f"{fit(w, needs) - fit(vals, needs):+.0f}"),
-                   ("Chemistry change", f"{chemistry(new) - chemistry(five):+.1f}"),
-                   ("Points per 100", f"{w['scoring'] - vals['scoring']:+.1f}"),
-                   ("Allowed per 100 (lower is better)", f"{w['allowed'] - vals['allowed']:+.1f}")])
+        if st.session_state.get("pick", 0) >= len(picks):
+            st.session_state["pick"] = 0
+        for j, (col, f) in enumerate(zip(st.columns(3), picks)):
+            v = lineup(f)
+            duo = max(combinations(f, 2), key=lambda p: synergy(*p))
+            top = max(needs, key=lambda m: edge(v, m))
+            col.subheader(labels[j])
+            col.write(f"{duo[0]} and {duo[1]} are its best duo ({synergy(*duo):+.1f}), and among your needs it is "
+                      f"strongest in {METRICS[top][0].lower()}.")
+            col.button(f"Show {labels[j].lower()}", key=f"p{j}", type="primary" if j == st.session_state.get("pick", 0) else "secondary",
+                       on_click=st.session_state.update, kwargs={"pick": j})
+        board(picks[st.session_state.get("pick", 0)], needs, available)
+        st.caption("Green and red show the change from the suggested five. Lineup numbers are estimates from small "
+                   "samples. Court spots are not positions, and defense-to-skill links are coaching rules of thumb.")
 
 with explore:
     z = [[None if a == b else round(synergy(a, b), 1) for b in ROSTER] for a in ROSTER]
@@ -362,3 +389,10 @@ with proof:
     st.plotly_chart(dark(fig, 450), width="stretch")
     st.caption("Each dot is a five-man lineup with at least 20 later chances; bigger dots have more. "
                "Net excludes free throws. Samples are very small.")
+
+    st.subheader("Substitution dynamic check")
+    st.write("When the Warriors changed lineups in the last 27 games, did the style move the way the first 55 games suggested? "
+             "A coin flip would get about 50%.")
+    stats([(f"{label}: {hit} of {total} changes", f"{hit / max(total, 1):.0%}") for label, hit, total in sub_check()])
+    st.caption("Compares back-to-back stints of at least 5 chances. Stints are short, so single results are noisy, "
+               "and this says nothing about winning.")

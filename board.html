@@ -1,0 +1,41 @@
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B1326;color:#F8FAFC;font-family:'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:4px;flex-wrap:wrap}.big{font:800 2.6rem 'Barlow Condensed';color:#FFC72C;display:block}
+.pl{flex:1;min-width:130px;height:210px;position:relative;background:linear-gradient(#1D428A,#0B1326);overflow:hidden}
+.ini{position:absolute;width:100%;top:45px;text-align:center;font:800 4.5rem 'Barlow Condensed';color:#FFC72C}
+.pl img{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);height:170px}
+.nm{position:absolute;bottom:0;width:100%;padding:6px 8px;background:#0B1326e0;font:800 1.35rem 'Barlow Condensed'}
+.st{flex:1;min-width:150px;padding:10px 6px;border-top:1px solid #334155;border-bottom:1px solid #334155;font-size:.8rem;color:#94A3B8}
+.st b{color:#F8FAFC}svg{width:100%;max-width:640px;display:block;margin:8px auto;touch-action:manipulation}
+.chip{padding:7px 12px;border:1px solid #334155;border-radius:20px;cursor:grab;user-select:none}
+.sel{border-color:#FFC72C;background:#1D428A}button{background:#1D428A;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
+</style>
+<div class="row" id="strip"></div><div class="row" id="stats"></div>
+<p>Drag a bench player onto a spot on the court, or tap a bench player and then a spot. <button onclick="five=D.five.slice();sel=null;draw()">Reset</button></p>
+<svg id="court" viewBox="0 0 500 440"></svg><div class="row" id="bench"></div>
+<script>
+const D=__DATA__;let five=D.five.slice(),sel=null;
+const SPOTS=[[195,345],[375,325],[75,240],[420,180],[250,90]];
+const key=a=>a.slice().sort().join("|"),pairs=f=>f.flatMap((a,i)=>f.slice(i+1).map(b=>[a,b]));
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+function calc(f){const raw=D.fives[key(f)]||{n:0},w=raw.n/(raw.n+150),v={n:raw.n};
+ for(const m in D.sd){const prior=avg(pairs(f).map(p=>D.pairs[key(p)][m]));v[m]=w*(raw[m]||0)+(1-w)*prior}
+ v.fit=Math.max(0,Math.min(100,50+15*avg(D.needs.map(m=>(v[m]-D.team[m])/D.sd[m]*D.sign[m]))));
+ v.chem=avg(pairs(f).map(p=>D.pairs[key(p)].syn));return v}
+const ini=p=>p.split(" ").slice(0,2).map(w=>w[0]).join("");
+function swap(spot,p){if(!p||five.includes(p))return;five[spot]=p;sel=null;draw()}
+function draw(){const v=calc(five),b=calc(D.five);
+ strip.innerHTML=five.map(p=>`<div class="pl"><div class="ini">${ini(p)}</div>${D.img[p]?`<img src="${D.img[p]}" alt="" onload="this.parentNode.firstChild.hidden=true" onerror="this.remove()">`:""}<div class="nm">${p}</div></div>`).join("");
+ const S=[["fit","Fit score","50 = team average. How well they match the current needs",0],["chem","Pair chemistry","Average duo net rating compared with the team",1],["scoring","Points per 100","Scored per 100 shots or turnovers. Higher is better",1],["allowed","Allowed per 100","Opponent points per 100. Lower is better",1],["n","Chances together",v.n<150?"Small sample: treat as a direction only":"Shots and turnovers as this exact five",0]];
+ stats.innerHTML=S.map(([k,l,t,d])=>{const c=v[k]-b[k],good=(k=="allowed"?-c:c)>0;return `<div class="st" title="${t}"><span class="big">${v[k].toFixed(d)}${k!="n"&&Math.abs(c)>.05?` <small style="font-size:1.3rem;color:${good?"#4ADE80":"#FB7185"}">${c>0?"+":""}${c.toFixed(d)}</small>`:""}</span><b>${l}</b><br>${t}</div>`}).join("");
+ let s='<g fill="none" stroke="#64748B" stroke-width="2"><rect x="10" y="10" width="480" height="420"/><rect x="170" y="240" width="160" height="190"/><circle cx="250" cy="240" r="60"/><path d="M40 430V300C60 80 440 80 460 300V430"/><circle cx="250" cy="385" r="9"/></g>';
+ for(const [a,c] of pairs(five)){const x=SPOTS[five.indexOf(a)],y=SPOTS[five.indexOf(c)],q=Math.max(0,Math.min(1,(D.pairs[key([a,c])].syn+8)/16));
+  s+=`<line x1="${x[0]}" y1="${x[1]}" x2="${y[0]}" y2="${y[1]}" stroke="#FFC72C" stroke-width="${1+7*q}" opacity="${.15+.7*q}"><title>${a} + ${c}: ${D.pairs[key([a,c])].syn.toFixed(1)}</title></line>`}
+ five.forEach((p,i)=>{const [x,y]=SPOTS[i];s+=`<g data-spot="${i}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="27" fill="#1D428A" stroke="#FFC72C" stroke-width="3"/><text x="${x}" y="${y+7}" text-anchor="middle" fill="#fff" font-size="20" font-weight="700">${ini(p)}</text><text x="${x}" y="${y+45}" text-anchor="middle" fill="#fff" font-size="14" stroke="#0B1326" stroke-width="4" paint-order="stroke">${p}</text></g>`});
+ court.innerHTML=s;
+ court.querySelectorAll("[data-spot]").forEach(g=>{g.onclick=()=>swap(+g.dataset.spot,sel);g.ondragover=e=>e.preventDefault();g.ondrop=e=>{e.preventDefault();swap(+g.dataset.spot,e.dataTransfer.getData("text"))}});
+ bench.innerHTML=D.avail.filter(p=>!five.includes(p)).map(p=>`<span class="chip ${p==sel?"sel":""}" draggable="true">${p}</span>`).join("");
+ [...bench.children].forEach(c=>{c.onclick=()=>{sel=c.textContent;draw()};c.ondragstart=e=>e.dataTransfer.setData("text",c.textContent)})}
+draw();
+</script>
