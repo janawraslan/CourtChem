@@ -1,5 +1,7 @@
 """CourtChem: context-aware lineup and synergy explorer (Warriors, 2025-26)."""
+import base64
 from itertools import combinations
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -18,19 +20,23 @@ METRICS = {"assist": ("Ball movement", True), "three": ("3PT volume", True), "ri
 
 
 def style():
-    st.markdown(f"""<style>
-    .stApp, header[data-testid="stHeader"] {{background:{BG}; color:{TEXT}}}
-    section[data-testid="stSidebar"] {{background:{CARD}; border-right:1px solid {LINE}}}
-    h1,h2,h3,h4,p,label,li {{color:{TEXT} !important}}
-    [data-testid="stCaptionContainer"] p {{color:{MUTED} !important}}
-    div[data-baseweb="select"] > div {{background:{BG}; border-color:{LINE}; color:{TEXT}}}
-    span[data-baseweb="tag"] {{background:{BLUE} !important; border:1px solid {GOLD}}}
-    .card {{background:{CARD}; border:1px solid {LINE}; border-radius:12px; padding:16px; margin-bottom:8px}}
-    .card.on {{border:2px solid {GOLD}}}
-    .big {{font-size:2rem; font-weight:800; color:{GOLD}}}
-    .badge {{display:inline-block; background:{BLUE}; border:1px solid {GOLD}; border-radius:20px; padding:5px 14px; font-weight:700}}
-    .stButton button {{background:{BLUE}; color:{TEXT}; border:1px solid {LINE}; width:100%}}
-    </style>""", unsafe_allow_html=True)
+    st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Space+Grotesk:wght@400;600&display=swap');
+.stApp,.stApp p,.stApp label,.stApp button,.stApp input{font-family:'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
+.stApp,header[data-testid="stHeader"]{background:#0B1326;color:#F8FAFC}
+section[data-testid="stSidebar"]{background:#111C34}
+.stApp h1,.stApp h2,.stApp h3,.num,.name{font-family:'Barlow Condensed',sans-serif!important}
+.stApp h1{font-size:4.2rem;line-height:1;padding:0}
+.strip{display:flex;gap:4px;overflow-x:auto;margin:8px 0}
+.pl{flex:1;min-width:130px;height:250px;position:relative;background:linear-gradient(#1D428A,#0B1326);overflow:hidden}
+.pl img{width:100%;height:190px;object-fit:cover;object-position:top}
+.ini{font:800 5rem 'Barlow Condensed';color:#FFC72C;text-align:center;padding-top:45px}
+.name{position:absolute;bottom:8px;left:10px;font-size:1.5rem;font-weight:800;line-height:1.05}
+.name small{display:block;font:400 .8rem 'Space Grotesk';color:#94A3B8}
+.stats{display:flex;flex-wrap:wrap;border-top:1px solid #334155;border-bottom:1px solid #334155;margin:10px 0}
+.stats div{flex:1;min-width:110px;padding:10px 4px;color:#94A3B8}
+.num{display:block;font-size:2.8rem;font-weight:800;color:#FFC72C;line-height:1.1}
+</style>""", unsafe_allow_html=True)
 
 
 # ---------- data and filtering ----------
@@ -127,7 +133,7 @@ def recommend(available, needs):
 
 # ---------- charts ----------
 def dark(fig, height):
-    fig.update_layout(height=height, paper_bgcolor=CARD, plot_bgcolor=CARD, font_color=TEXT,
+    fig.update_layout(height=height, paper_bgcolor=CARD, plot_bgcolor=CARD, font=dict(color=TEXT, family="Space Grotesk"),
                       margin=dict(l=30, r=30, t=30, b=30))
     return fig
 
@@ -175,93 +181,184 @@ def radar(five):
     return dark(fig, 500)
 
 
+# ---------- validation ----------
+@st.cache_data
+def validate():
+    """Learn pair chemistry on the first 55 games, test it on the last 27."""
+    games = pd.read_csv("events.csv", usecols=["game"])["game"].to_numpy()
+    early = np.isin(games, np.sort(np.unique(games))[:55])
+
+    def net(mask):
+        o, d = OFF[mask].sum(0), DFN[mask].sum(0)
+        return 100 * o[7] / max(o[0], 1) - 100 * d[1] / max(d[0], 1), o[0]
+
+    team = net(early)[0]
+    pair = {}
+    for p in combinations(ROSTER, 2):
+        v, n = net(early & has(p))
+        pair[frozenset(p)] = (v - team) * n / (n + 300)
+    rows = []
+    for f in FIVES:
+        actual, n = net(~early & has(f))
+        if n >= 20:
+            rows.append({"predicted": np.mean([pair[frozenset(p)] for p in combinations(f, 2)]),
+                         "actual": actual, "chances": n})
+    return pd.DataFrame(rows)
+
+
+# ---------- words ----------
+JOBS = {"turnover": "Ball keepers", "allowed": "Stoppers", "rim": "Rim pressure",
+        "three": "Floor spacers", "assist": "Ball movers", "scoring": "Scorers"}
+DEF = {"Not sure": [], "Zone (2-3, 1-3-1)": ["assist", "three"], "Packing the paint": ["three", "assist"],
+       "Running us off the line": ["rim"], "Pressing or trapping": ["turnover", "assist"]}
+PRESETS = {"Trailing, need threes": (-12, 6, "Not sure"), "Up late, no turnovers": (6, 3, "Pressing or trapping"),
+           "Beat the zone": (0, 20, "Zone (2-3, 1-3-1)"), "Balanced rotation": (0, 30, "Not sure")}
+
+
+def apply(name):
+    st.session_state.update(margin=PRESETS[name][0], minutes=PRESETS[name][1], defense=PRESETS[name][2])
+
+
+def jobs_for(picks, needs):
+    """One distinct label per option: its strongest priority skill not already taken."""
+    used = []
+    for f in picks:
+        v = lineup(f)
+        order = sorted(METRICS, key=lambda m: (m not in needs, -edge(v, m)))
+        used.append(next(m for m in order if m not in used))
+    return [JOBS[m] for m in used]
+
+
+def thesis(five, needs, bench):
+    v = lineup(five)
+    a, b = max(combinations(five, 2), key=lambda p: synergy(*p))
+    weak = min(METRICS, key=lambda m: edge(v, m))
+    text = f"**{a} and {b}** are the strongest link ({synergy(a, b):+.1f} net per 100 chances against the team). "
+    text += (f"The trade-off is **{METRICS[weak][0].lower()}**, below team average. " if edge(v, weak) < 0
+             else "No tracked skill is below team average. ")
+    if bench:
+        drop = {}
+        for p in five:
+            drop[p] = fit(v, needs) - max(fit(lineup(tuple(sorted(set(five) - {p} | {q}))), needs) for q in bench)
+        key = max(drop, key=drop.get)
+        if drop[key] > 0:
+            text += f"Hardest to replace: **{key}**. The best swap for him costs {drop[key]:.0f} fit points."
+    return text
+
+
+def strip(five):
+    html = ""
+    for p in five:
+        path = Path("headshots") / f"{p}.png"
+        if path.exists():
+            art = f'<img src="data:image/png;base64,{base64.b64encode(path.read_bytes()).decode()}">'
+        else:
+            art = f'<div class="ini">{"".join(w[0] for w in p.split()[:2])}</div>'
+        best = max((q for q in five if q != p), key=lambda q: synergy(p, q))
+        html += f'<div class="pl">{art}<div class="name">{p}<small>Best with {best}</small></div></div>'
+    st.markdown(f'<div class="strip">{html}</div>', unsafe_allow_html=True)
+
+
+def stats(items):
+    st.markdown('<div class="stats">' + "".join(f'<div><span class="num">{v}</span>{k}</div>' for k, v in items)
+                + "</div>", unsafe_allow_html=True)
+
+
 # ---------- page ----------
 style()
 ROSTER, ON, OFF, DFN, FIVES = load()
 TEAM, PAIRS = pair_table()
+for key, value in dict(margin=-10, minutes=5, defense="Not sure").items():
+    st.session_state.setdefault(key, value)
 
 with st.sidebar:
     st.header("Game situation")
-    margin = st.slider("Score difference (negative = behind)", -30, 30, -10)
-    minutes = st.slider("Minutes left", 0, 48, 5)
-    defenses = {"Not sure": [], "Zone (2-3, 1-3-1)": ["assist", "three"], "Packing the paint": ["three", "assist"],
-                "Running us off the line": ["rim"], "Pressing or trapping": ["turnover", "assist"]}
-    defense = st.selectbox("Opponent defense", list(defenses))
+    margin = st.slider("Score difference (negative = behind)", -30, 30, key="margin")
+    minutes = st.slider("Minutes left", 0, 48, key="minutes")
+    defense = st.selectbox("Opponent defense", list(DEF), key="defense")
     out = st.multiselect("Unavailable players", ROSTER)
     state, base = game_state(margin, minutes)
-    auto = list(dict.fromkeys(base + defenses[defense]))
+    auto = list(dict.fromkeys(base + DEF[defense]))
     needs = st.multiselect("Priority skills", list(METRICS), default=auto, format_func=lambda m: METRICS[m][0],
-                           key=f"needs-{'-'.join(auto)}")
+                           key=f"needs-{'-'.join(auto)}") or ["scoring"]
 
 st.title("CourtChem")
-st.write("Context-aware 5-man lineup and synergy engine. Golden State Warriors, 2025-26.")
-coach, explore = st.tabs(["Coach Mode", "Explore Players"])
+coach, explore, proof = st.tabs(["Coach Mode", "Explore Players", "Does it hold up?"])
 
 with coach:
-    st.markdown(f'<span class="badge">{state}</span>', unsafe_allow_html=True)
+    st.write("What problem are you solving right now? Pick one, or set the game in the sidebar.")
+    for col, name in zip(st.columns(4), PRESETS):
+        col.button(name, on_click=apply, args=(name,))
     available = [p for p in ROSTER if p not in out]
-    needs = needs or ["scoring"]
     if len(available) < 5:
         st.warning("Fewer than five players are available. Remove someone from the unavailable list.")
     else:
         picks = recommend(available, needs)
-        if st.session_state.get("chosen", 0) >= len(picks):
-            st.session_state["chosen"] = 0
-        chosen = st.session_state.get("chosen", 0)
-        for i, (col, five) in enumerate(zip(st.columns(3), picks)):
-            vals, score = lineup(five), fit(lineup(five), needs)
-            strengths = sorted(METRICS, key=lambda m: -edge(vals, m))[:2]
-            col.markdown(f'<div class="card {"on" if i == chosen else ""}"><b>Option {i + 1}</b><br>'
-                         f'<span class="big">{score:.0f}</span> fit ({score - 50:+.1f} vs team)<br><br>'
-                         + "<br>".join(five) +
-                         f'<br><br><span style="color:{MUTED}">Best at: {", ".join(METRICS[m][0] for m in strengths)}<br>'
-                         f'{vals["n"]} chances as this exact five</span></div>', unsafe_allow_html=True)
-            col.button(f"Inspect option {i + 1}", key=f"b{i}", on_click=st.session_state.update, kwargs={"chosen": i})
-        five = picks[chosen]
-        left, right = st.columns(2)
+        labels = jobs_for(picks, needs)
+        i = labels.index(st.radio("Three ways to solve it", labels, horizontal=True))
+        five = picks[i]
+        vals = lineup(five)
+        st.subheader(f"{labels[i]}: {state.lower()}")
+        st.write("Chosen for " + ", ".join(METRICS[m][0].lower() for m in needs) + ".")
+        strip(five)
+        stats([("Fit score (team = 50)", f"{fit(vals, needs):.0f}"), ("Pair chemistry", f"{chemistry(five):+.1f}"),
+               ("Points per 100", f"{vals['scoring']:.0f}"), ("Allowed per 100", f"{vals['allowed']:.0f}"),
+               ("Chances as this five", vals["n"])])
+        bench = [p for p in available if p not in five]
+        st.markdown(thesis(five, needs, bench))
+        left, right = st.columns([3, 2])
         left.plotly_chart(court(five), width="stretch")
         right.plotly_chart(radar(five), width="stretch")
-        st.caption("Thicker gold lines = better pair net rating. Court spots are ordered by rim share and are not "
-                   "official positions. Fit 50 = team average.")
-
-        st.subheader("What-if swap")
-        bench = [p for p in available if p not in five]
+        st.caption("Court spots are for layout, not positions. Lineup numbers are estimates from small samples. "
+                   "Defense-to-skill links are coaching rules of thumb.")
         if bench:
-            a, b = st.columns(2)
-            leaving = a.selectbox("Take out", five)
-            coming = b.selectbox("Bring in", bench)
-            new = tuple(sorted([p for p in five if p != leaving] + [coming]))
-            old_v, new_v = lineup(five), lineup(new)
-            rows = [("Fit score", fit(old_v, needs), fit(new_v, needs), True),
-                    ("Chemistry", chemistry(five), chemistry(new), True)]
-            rows += [(METRICS[m][0], old_v[m], new_v[m], METRICS[m][1]) for m in METRICS]
-            for i, col in enumerate(st.columns(4) + st.columns(4)):
-                label, x, y, high = rows[i]
-                label = {"Defense": "Opponent points", "Ball security": "Turnovers"}.get(label, label)
-                color = MUTED if abs(y - x) < .05 else GOOD if (y > x) == high else BAD
-                col.markdown(f'<div class="card">{label}<br><span class="big">{y:.1f}</span> '
-                             f'<b style="color:{color}">{y - x:+.1f}</b></div>', unsafe_allow_html=True)
-        st.caption("Lineup numbers are estimates: the average of its 10 pairs, adjusted by what that exact five did. "
-                   "Samples are small, and the defense-to-skill links are coaching rules of thumb.")
+            st.subheader("Try a swap")
+            x, y = st.columns(2)
+            leaving = x.selectbox("Take out", five)
+            coming = y.selectbox("Bring in", bench)
+            new = tuple(sorted(set(five) - {leaving} | {coming}))
+            w = lineup(new)
+            stats([("Fit change", f"{fit(w, needs) - fit(vals, needs):+.0f}"),
+                   ("Chemistry change", f"{chemistry(new) - chemistry(five):+.1f}"),
+                   ("Points per 100", f"{w['scoring'] - vals['scoring']:+.1f}"),
+                   ("Allowed per 100 (lower is better)", f"{w['allowed'] - vals['allowed']:+.1f}")])
 
 with explore:
-    st.subheader("Pairwise chemistry")
     z = [[None if a == b else round(synergy(a, b), 1) for b in ROSTER] for a in ROSTER]
-    heat = go.Figure(go.Heatmap(z=z, x=ROSTER, y=ROSTER, text=z, texttemplate="%{text}",
-                                colorscale=[[0, BG], [.5, BLUE], [1, GOLD]],
-                                hovertemplate="%{y} + %{x}: %{z}<extra></extra>"))
+    duos = sorted(PAIRS, key=lambda p: synergy(*p))
+    best, worst = sorted(duos[-1]), sorted(duos[0])
+    st.write(f"Best duo: **{' and '.join(best)}** ({synergy(*best):+.1f}). "
+             f"Toughest duo: **{' and '.join(worst)}** ({synergy(*worst):+.1f}). Gold squares played better together.")
+    heat = go.Figure(go.Heatmap(z=z, x=ROSTER, y=ROSTER, text=z, texttemplate="%{text}", zmid=0,
+                                colorscale=[[0, BG], [.5, BLUE], [1, GOLD]]))
     heat.update_yaxes(autorange="reversed")
     st.plotly_chart(dark(heat, 750), width="stretch")
-    st.caption("Net points per 100 chances compared with the team. Small samples are pulled toward zero. "
-               "This includes the effect of whoever else was on the floor.")
-
-    st.subheader("Player table (team numbers while he is on court)")
     rows = []
     for p in ROSTER:
         v = measure(has([p]))
         top = max(METRICS, key=lambda m: edge(v, m))
         mates = sorted((q for q in ROSTER if q != p), key=lambda q: synergy(p, q))
-        rows.append({"Player": p, "Chances": v["n"], "On-court profile": METRICS[top][0] if edge(v, top) > .25 else "Balanced",
-                     **{("Opp. points" if m == "allowed" else "Turnover %" if m == "turnover" else METRICS[m][0]): round(v[m], 1) for m in METRICS},
-                     "Best duo": mates[-1], "Worst duo": mates[0]})
+        rows.append({"Player": p, "Team profile with him on": JOBS[top] if edge(v, top) > .25 else "Balanced",
+                     "Best duo": mates[-1], "Worst duo": mates[0], "Chances": v["n"]})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+with proof:
+    t = validate()
+    w = t["chances"] / t["chances"].sum()
+    dx, dy = t.predicted - (w * t.predicted).sum(), t.actual - (w * t.actual).sum()
+    r = (w * dx * dy).sum() / np.sqrt((w * dx**2).sum() * (w * dy**2).sum())
+    mae = (w * (t.predicted - t.actual + (w * t.actual).sum()).abs()).sum()
+    flat = (w * dy.abs()).sum()
+    st.write("Pair chemistry was learned from the first 55 games, then checked against five-man net rating in the last 27. "
+             "This tests the chemistry behind the score, not every priority setting.")
+    stats([("Correlation (r)", f"{r:+.2f}"), ("R²", f"{r * r:.2f}"), ("Typical miss, chemistry", f"{mae:.0f}"),
+           ("Typical miss, guessing average", f"{flat:.0f}"), ("Lineups tested", len(t))])
+    verdict = ("Chemistry did not predict later results in a useful way. Treat recommendations as a summary of past play."
+               if r < .2 or mae >= flat else "There is some signal, but it is weak and needs more seasons to confirm.")
+    st.markdown(f"**{verdict}**")
+    fig = go.Figure(go.Scatter(x=t.predicted, y=t.actual, mode="markers",
+                               marker=dict(size=np.sqrt(t.chances) * 2, color=GOLD, opacity=.7)))
+    fig.update_layout(xaxis_title="Predicted from early games", yaxis_title="Actual net per 100, later games")
+    st.plotly_chart(dark(fig, 450), width="stretch")
+    st.caption("Each dot is a five-man lineup with at least 20 later chances; bigger dots have more. "
+               "Net excludes free throws. Samples are very small.")
