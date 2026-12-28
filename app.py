@@ -24,7 +24,7 @@ METRICS = {"assist": ("Ball movement", True), "three": ("3PT volume", True), "ri
 
 def style():
     st.markdown("""<style>
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Space+Grotesk:wght@400;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Oswald:wght@500;600&family=Space+Grotesk:wght@400;600&display=swap');
 .stApp,.stApp p,.stApp label,.stApp button,.stApp input{font-family:'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
 .stApp,header[data-testid="stHeader"]{background:#0B1326;color:#F8FAFC}
 section[data-testid="stSidebar"]{background:#111C34}
@@ -39,6 +39,14 @@ section[data-testid="stSidebar"]{background:#111C34}
 .stats{display:flex;flex-wrap:wrap;border-top:1px solid #334155;border-bottom:1px solid #334155;margin:10px 0}
 .stats div{flex:1;min-width:110px;padding:10px 4px;color:#94A3B8}
 .num{display:block;font-size:2.8rem;font-weight:800;color:#FFC72C;line-height:1.1}
+.st-key-topbar{background:radial-gradient(circle at 8% 0,#FFC72C26,transparent 35%),radial-gradient(circle at 90% 100%,#1D428A55,transparent 45%),linear-gradient(110deg,#111C34,#171B24);border-bottom:1px solid #334155;padding:10px 18px;border-radius:12px}
+.brand{display:flex;align-items:center;gap:12px;font:600 2.2rem 'Oswald',sans-serif;color:#F8FAFC}
+.st-key-page div[role=radiogroup]{justify-content:flex-end;gap:6px}
+.st-key-page label{padding:7px 14px;border-bottom:2px solid transparent}
+.st-key-page label>div:first-child{display:none}
+.st-key-page label:has(input:checked){border-color:#FFC72C;background:#FFC72C14}
+.st-key-controls{background:linear-gradient(160deg,#152241,#10182B);box-shadow:inset 0 1px 0 #ffffff14}
+.stApp h3{border-top:1px solid #334155;padding-top:14px}
 </style>""", unsafe_allow_html=True)
 
 
@@ -212,10 +220,24 @@ def validate():
 # ---------- words ----------
 JOBS = {"turnover": "Ball keepers", "allowed": "Stoppers", "rim": "Rim pressure",
         "three": "Floor spacers", "assist": "Ball movers", "scoring": "Scorers"}
-DEF = {"Not sure": [], "Zone (2-3, 1-3-1)": ["assist", "three"], "Packing the paint": ["three", "assist"],
-       "Running us off the line": ["rim"], "Pressing or trapping": ["turnover", "assist"]}
-PRESETS = {"Trailing, need threes": (-12, 6, "Not sure"), "Up late, no turnovers": (6, 3, "Pressing or trapping"),
-           "Beat the zone": (0, 20, "Zone (2-3, 1-3-1)"), "Balanced rotation": (0, 30, "Not sure")}
+DEF = {"Not sure": [], "Man-to-man": ["assist", "rim"], "2-3 zone": ["three", "assist"], "1-3-1 zone": ["assist", "three"],
+       "Full-court press / traps": ["turnover", "assist"], "Switch-everything": ["rim", "assist"], "Drop coverage": ["three"]}
+TRADE = {"Not sure": "Start with the score and clock, then adjust once you see their coverage.",
+         "Man-to-man": "Cutting and passing can open the rim, but forcing it risks turnovers.",
+         "2-3 zone": "Quick passing and threes can stretch it, but threes swing more from night to night.",
+         "1-3-1 zone": "Move it to the corners; careless skip passes get picked off.",
+         "Full-court press / traps": "Protect the ball first, even if that means fewer quick shots.",
+         "Switch-everything": "Attack the mismatch at the rim without letting the ball stop.",
+         "Drop coverage": "Pull-up and pick-and-pop threes are usually there."}
+PRESETS = {"Trailing: need 3s": (-12, 6, "Not sure"), "Up late: protect the ball": (9, 4, "Not sure"),
+           "Close and late: half-court": (0, 3, "Man-to-man"), "Beat the press": (-4, 8, "Full-court press / traps"),
+           "Beat the zone": (0, 20, "2-3 zone"), "Balanced rotation": (0, 30, "Not sure")}
+SWING = {"Scorers": "it leans on getting points now, which helps close a gap.",
+         "Floor spacers": "more threes pull defenders out, with bigger hot and cold swings.",
+         "Ball keepers": "fewer giveaways means fewer easy points for them.",
+         "Stoppers": "holding them down keeps a lead or starts a comeback.",
+         "Rim pressure": "attacking the basket can collapse their defense.",
+         "Ball movers": "extra passes can pull a set defense apart."}
 
 
 def apply(name):
@@ -250,12 +272,18 @@ def headshot(p):
     return f"https://cdn.nba.com/headshots/nba/latest/1040x760/{IDS[p]}.png" if p in IDS else ""
 
 
+def tag(p):
+    v = measure(has([p]))
+    top = max(METRICS, key=lambda m: edge(v, m))
+    return JOBS[top] if edge(v, top) > .25 else "Balanced"
+
+
 def board(five, needs, available):
     data = {"five": list(five), "needs": needs, "avail": available, "team": TEAM,
             "sd": {m: float(np.std([p[m] for p in PAIRS.values()])) or 1 for m in METRICS},
             "sign": {m: 1 if METRICS[m][1] else -1 for m in METRICS},
             "pairs": {"|".join(sorted(p)): PAIRS[p] | {"syn": synergy(*p)} for p in PAIRS},
-            "fives": five_data(), "img": {p: headshot(p) for p in available}}
+            "fives": five_data(), "img": {p: headshot(p) for p in available}, "tags": {p: tag(p) for p in available}}
     html = Path("board.html").read_text().replace("__DATA__", json.dumps(data, default=float))
     if hasattr(st, "iframe"):
         st.iframe(html, height=1150)
@@ -312,23 +340,36 @@ TEAM, PAIRS = pair_table()
 for key, value in dict(margin=-10, minutes=5, defense="Not sure").items():
     st.session_state.setdefault(key, value)
 
-st.title("CourtChem")
-with st.container(border=True):
-    for col, name in zip(st.columns(4), PRESETS):
-        col.button(name, on_click=apply, args=(name,), width="stretch")
-    a, b, c, d = st.columns(4)
-    margin = a.slider("Score (negative = behind)", -30, 30, key="margin")
-    minutes = b.slider("Minutes left", 0, 48, key="minutes")
-    defense = c.selectbox("Their defense", list(DEF), key="defense")
-    out = d.multiselect("Unavailable", ROSTER)
-    state, base = game_state(margin, minutes)
-    auto = list(dict.fromkeys(base + DEF[defense]))
-    with st.expander(f"{state}. Change what we need"):
-        needs = st.multiselect("Priority skills", list(METRICS), default=auto, format_func=lambda m: METRICS[m][0],
-                               key=f"needs-{'-'.join(auto)}") or ["scoring"]
-coach, explore, proof = st.tabs(["Coach Mode", "Explore Players", "Does it hold up?"])
+LOGO = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="#FFC72C" stroke-width="3"><rect x="3" y="3" width="42" height="42" rx="4" stroke="#4C6FBF"/><path d="M10 45V32a14 14 0 0 1 28 0v13M18 45V30h12v15"/><circle cx="24" cy="18" r="8"/></svg>').decode()
+for key in ("margin", "minutes", "defense", "out"):
+    if key in st.session_state:
+        st.session_state[key] = st.session_state[key]  # keep settings when switching pages
+with st.container(key="topbar"):
+    left, right = st.columns([2, 3], vertical_alignment="center")
+    left.markdown(f'<div class="brand"><img src="data:image/svg+xml;base64,{LOGO}" width="42">CourtChem</div>', unsafe_allow_html=True)
+    page = right.radio("Page", ["Coach Mode", "Explore Players", "Does it hold up?"], horizontal=True, label_visibility="collapsed", key="page")
 
-with coach:
+if page == "Coach Mode":
+    st.write("Set the game state to see which five-man Warriors groups fit right now. Talent alone isn't the whole story: "
+             "different combinations go with different spacing, ball security and defense.")
+    with st.container(border=True, key="controls"):
+        names = list(PRESETS)
+        for row in (names[:3], names[3:]):
+            for col, name in zip(st.columns(3), row):
+                col.button(name, on_click=apply, args=(name,), width="stretch")
+        a, b, c, d = st.columns(4)
+        margin = a.slider("Score (negative = behind)", -30, 30, key="margin")
+        minutes = b.slider("Minutes left", 0, 48, key="minutes")
+        defense = c.selectbox("Their defense", list(DEF), key="defense")
+        out = d.multiselect("Unavailable (Warriors: out, injured, benched)", ROSTER, key="out")
+        state, base = game_state(margin, minutes)
+        auto = list(dict.fromkeys(base + DEF[defense]))
+        with st.expander(f"{state}. Change what we need"):
+            needs = st.multiselect("Priority skills", list(METRICS), default=auto, format_func=lambda m: METRICS[m][0],
+                                   key=f"needs-{'-'.join(auto)}") or ["scoring"]
+    if st.toggle("Coach readout", value=True):
+        lead = f"down {-margin}" if margin < 0 else f"up {margin}" if margin > 0 else "tied"
+        st.info(f"You're {lead} with {minutes} minutes left. {TRADE[defense]}")
     available = [p for p in ROSTER if p not in out]
     if len(available) < 5:
         st.warning("Fewer than five players are available. Remove someone from the unavailable list.")
@@ -337,6 +378,7 @@ with coach:
         labels = jobs_for(picks, needs)
         if st.session_state.get("pick", 0) >= len(picks):
             st.session_state["pick"] = 0
+        st.write("Three different five-man answers to the same situation. Each tends to play a different kind of game.")
         for j, (col, f) in enumerate(zip(st.columns(3), picks)):
             v = lineup(f)
             duo = max(combinations(f, 2), key=lambda p: synergy(*p))
@@ -344,32 +386,47 @@ with coach:
             col.subheader(labels[j])
             col.write(f"{duo[0]} and {duo[1]} are its best duo ({synergy(*duo):+.1f}), and among your needs it is "
                       f"strongest in {METRICS[top][0].lower()}.")
+            col.caption(f"How it can swing the game: {SWING[labels[j]]}")
             col.button(f"Show {labels[j].lower()}", key=f"p{j}", type="primary" if j == st.session_state.get("pick", 0) else "secondary",
                        on_click=st.session_state.update, kwargs={"pick": j})
         board(picks[st.session_state.get("pick", 0)], needs, available)
         st.caption("Green and red show the change from the suggested five. Lineup numbers are estimates from small "
                    "samples. Court spots are not positions, and defense-to-skill links are coaching rules of thumb.")
 
-with explore:
-    z = [[None if a == b else round(synergy(a, b), 1) for b in ROSTER] for a in ROSTER]
-    duos = sorted(PAIRS, key=lambda p: synergy(*p))
+if page == "Explore Players":
+    duos = sorted((p for p in PAIRS if PAIRS[p]["n"] >= 150), key=lambda p: synergy(*p))
     best, worst = sorted(duos[-1]), sorted(duos[0])
     st.write(f"Best duo: **{' and '.join(best)}** ({synergy(*best):+.1f}). "
              f"Toughest duo: **{' and '.join(worst)}** ({synergy(*worst):+.1f}). Gold squares played better together.")
-    heat = go.Figure(go.Heatmap(z=z, x=ROSTER, y=ROSTER, text=z, texttemplate="%{text}", zmid=0,
-                                colorscale=[[0, BG], [.5, BLUE], [1, GOLD]]))
+    z, text, tips = [], [], []
+    for p in ROSTER:
+        row = []
+        for q in ROSTER:
+            n = 0 if p == q else PAIRS[frozenset((p, q))]["n"]
+            val = None if n < 50 else round(synergy(p, q), 1)
+            why = "same player" if p == q else "never shared the floor" if n == 0 else f"only {n} chances" if n < 50 else f"{val:+.1f} on {n} chances"
+            row.append((val, "—" if val is None else f"{val}", f"{p} + {q}: {why}"))
+        z.append([r[0] for r in row]); text.append([r[1] for r in row]); tips.append([r[2] for r in row])
+    heat = go.Figure(go.Heatmap(z=z, x=ROSTER, y=ROSTER, hoverongaps=True, customdata=tips, hovertemplate="%{customdata}<extra></extra>",
+                                colorscale=[[0, BG], [.5, BLUE], [1, GOLD]], zmid=0))
+    for i, p in enumerate(ROSTER):
+        for j, q in enumerate(ROSTER):
+            heat.add_annotation(x=q, y=p, text=text[i][j], showarrow=False, font=dict(size=10))
     heat.update_yaxes(autorange="reversed")
     st.plotly_chart(dark(heat, 750), width="stretch")
     rows = []
     for p in ROSTER:
         v = measure(has([p]))
         top = max(METRICS, key=lambda m: edge(v, m))
-        mates = sorted((q for q in ROSTER if q != p), key=lambda q: synergy(p, q))
+        mates = sorted((q for q in ROSTER if q != p and PAIRS[frozenset((p, q))]["n"] >= 150), key=lambda q: synergy(p, q)) or ["—"]
         rows.append({"Player": p, "Team profile with him on": JOBS[top] if edge(v, top) > .25 else "Balanced",
                      "Best duo": mates[-1], "Worst duo": mates[0], "Chances": v["n"]})
+    st.markdown("**Team profile with him on:** what the team is most above average at while he plays. It is not his own role.  \n"
+                "**Chances:** team shots and turnovers while he is on court. Treat low counts as a direction only.  \n"
+                "**—** in the chart: same player, or fewer than 50 chances together. Best and worst duos need 150.")
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-with proof:
+if page == "Does it hold up?":
     t = validate()
     w = t["chances"] / t["chances"].sum()
     dx, dy = t.predicted - (w * t.predicted).sum(), t.actual - (w * t.actual).sum()

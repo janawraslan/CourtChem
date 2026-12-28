@@ -1,8 +1,10 @@
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Oswald:wght@500;600&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#0B1326;color:#F8FAFC;font-family:'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
 .row{display:flex;gap:4px;flex-wrap:wrap}.big{font:800 2.6rem 'Barlow Condensed';color:#FFC72C;display:block}
-.pl{flex:1;min-width:130px;height:210px;position:relative;background:linear-gradient(#1D428A,#0B1326);overflow:hidden}
+.pl{flex:1;min-width:130px;height:210px;position:relative;background:radial-gradient(ellipse at 50% 45%,#5B82D888,transparent 62%),linear-gradient(#1D428A,#0B1326);box-shadow:inset 0 1px 0 #ffffff30;overflow:hidden}
+.tag{position:absolute;top:8px;left:8px;font-size:.68rem;background:#0B1326cc;border:1px solid #FFC72C66;border-radius:4px;padding:2px 6px}
+details{margin-top:8px;color:#94A3B8;font-size:.85rem}summary{cursor:pointer;color:#F8FAFC}
 .ini{position:absolute;width:100%;top:45px;text-align:center;font:800 4.5rem 'Barlow Condensed';color:#FFC72C}
 .pl img{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);height:170px}
 .nm{position:absolute;bottom:0;width:100%;padding:6px 8px;background:#0B1326e0;font:800 1.35rem 'Barlow Condensed'}
@@ -12,6 +14,9 @@ body{margin:0;background:#0B1326;color:#F8FAFC;font-family:'Space Grotesk',sans-
 .sel{border-color:#FFC72C;background:#1D428A}button{background:#1D428A;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
 </style>
 <div class="row" id="strip"></div><div class="row" id="stats"></div>
+<details><summary>What these stats mean</summary><p><b>Fit score:</b> how well the group matches the current priorities (50 = team average). Chemistry is shown separately.<br>
+<b>Pair chemistry:</b> average duo net rating against the team's.<br><b>Points / Allowed per 100:</b> per 100 team or opponent shots and turnovers, free throws not counted. Lower Allowed is better.<br>
+<b>Chances:</b> shots and turnovers together. Small numbers only suggest a direction.<br><b>Photo tags:</b> what the team does best while that player is on.</p></details>
 <p>Drag a bench player onto a spot on the court, or tap a bench player and then a spot. <button onclick="five=D.five.slice();sel=null;draw()">Reset</button></p>
 <svg id="court" viewBox="0 0 500 440"></svg><div class="row" id="bench"></div>
 <script>
@@ -26,7 +31,7 @@ function calc(f){const raw=D.fives[key(f)]||{n:0},w=raw.n/(raw.n+150),v={n:raw.n
 const ini=p=>p.split(" ").slice(0,2).map(w=>w[0]).join("");
 function swap(spot,p){if(!p||five.includes(p))return;five[spot]=p;sel=null;draw()}
 function draw(){const v=calc(five),b=calc(D.five);
- strip.innerHTML=five.map(p=>`<div class="pl"><div class="ini">${ini(p)}</div>${D.img[p]?`<img src="${D.img[p]}" alt="" onload="this.parentNode.firstChild.hidden=true" onerror="this.remove()">`:""}<div class="nm">${p}</div></div>`).join("");
+ strip.innerHTML=five.map(p=>`<div class="pl"><div class="ini">${ini(p)}</div>${D.img[p]?`<img src="${D.img[p]}" alt="" onload="this.parentNode.firstChild.hidden=true" onerror="this.remove()">`:""}<span class="tag">${D.tags[p]}</span><div class="nm">${p}</div></div>`).join("");
  const S=[["fit","Fit score","50 = team average. How well they match the current needs",0],["chem","Pair chemistry","Average duo net rating compared with the team",1],["scoring","Points per 100","Scored per 100 shots or turnovers. Higher is better",1],["allowed","Allowed per 100","Opponent points per 100. Lower is better",1],["n","Chances together",v.n<150?"Small sample: treat as a direction only":"Shots and turnovers as this exact five",0]];
  stats.innerHTML=S.map(([k,l,t,d])=>{const c=v[k]-b[k],good=(k=="allowed"?-c:c)>0;return `<div class="st" title="${t}"><span class="big">${v[k].toFixed(d)}${k!="n"&&Math.abs(c)>.05?` <small style="font-size:1.3rem;color:${good?"#4ADE80":"#FB7185"}">${c>0?"+":""}${c.toFixed(d)}</small>`:""}</span><b>${l}</b><br>${t}</div>`}).join("");
  let s='<g fill="none" stroke="#64748B" stroke-width="2"><rect x="10" y="10" width="480" height="420"/><rect x="170" y="240" width="160" height="190"/><circle cx="250" cy="240" r="60"/><path d="M40 430V300C60 80 440 80 460 300V430"/><circle cx="250" cy="385" r="9"/></g>';
