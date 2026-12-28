@@ -8,4 +8,4 @@ Which Warriors five-man combination creates the dynamic a game moment needs, and
 Run: `pip install pandas numpy && python export_data.py && python -m http.server`
 
 ## Limits
-Pair chemistry did not predict later five-man net rating (r is about -0.19). Samples are small, free throws are excluded, and defense-to-skill links are coaching rules of thumb. The co-pilot's local mode is rule-based.
+Pair chemistry did not predict later five-man net rating (r is about -0.19). Samples are small, free throws are excluded, and defense-to-skill links are coaching rules of thumb.

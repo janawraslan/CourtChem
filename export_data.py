@@ -1,5 +1,5 @@
 """Rebuild data.json from events.csv:  python export_data.py"""
-import json, os
+import json
 from itertools import combinations
 from pathlib import Path
 import numpy as np
@@ -133,6 +133,9 @@ def tag(p):
 
 ROSTER, ON, OFF, DFN, FIVES = load()
 TEAM, PAIRS = pair_table()
+ev = pd.read_csv("events.csv")
+FB = (ev["fastbreak"] * (ev["warriors"] == 1)).to_numpy()
+SHOT = (ev["shot"] * (ev["warriors"] == 1)).to_numpy()
 t = validate()
 w = t.chances / t.chances.sum()
 dx, dy = t.predicted - (w * t.predicted).sum(), t.actual - (w * t.actual).sum()
@@ -150,7 +153,8 @@ data = {
                    "miss": float((w * (t.predicted - t.actual + (w * t.actual).sum()).abs()).sum()),
                    "flat": float((w * dy.abs()).sum())},
     "subs": sub_check(),
-    "copilot_url": os.getenv("COPILOT_URL", ""),  # a public proxy URL, never an API key
+    "fast": {"|".join(sorted(p)): float(100 * FB[has(p)].sum() / max(SHOT[has(p)].sum(), 1)) for p in combinations(ROSTER, 2)},
+    "fastTeam": float(100 * FB.sum() / SHOT.sum()),
 }
 Path("data.json").write_text(json.dumps(data, default=float))
 print("data.json written:", len(ROSTER), "players, r =", round(float(r), 2), data["subs"])
