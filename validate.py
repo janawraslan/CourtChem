@@ -156,3 +156,22 @@ for name, col in [("Pair chemistry (ours)", "pairs_net"), ("Individual on-court 
     out["net"][name]["ours_minus"] = [float(x) for x in np.percentile(d, [2.5, 97.5])]
 Path("validation.json").write_text(json.dumps(out, indent=1))
 print({k: (round(v["gap"], 1), [round(x, 3) for x in v["ours_minus"]]) for k, v in out["net"].items()})
+
+# Game forecast: a five is rated "lower" or "higher" if its pair estimate is in the bottom or top 20%.
+# Hit = its later games really landed on that side of the team's average. Baseline = how often ANY lineup did.
+def rate(frame, m, cut, sign):
+    pick = frame[sign * frame[f"pairs_{m}"] >= sign * cut]
+    hit = np.average(sign * pick[f"actual_{m}"] > 0, weights=pick.n)
+    return float(hit), float(np.average(sign * frame[f"actual_{m}"] > 0, weights=frame.n)), len(pick)
+
+out["forecast"] = {}
+for m in ("turnover", "three", "rim"):
+    out["forecast"][m] = {}
+    for side, q, sign in (("lower", 0.2, -1), ("higher", 0.8, 1)):
+        cut = float(t[f"pairs_{m}"].quantile(q))
+        hit, base, n = rate(t, m, cut, sign)
+        lifts = [np.subtract(*rate(b, m, cut, sign)[:2]) for b in boots]
+        low = float(np.percentile(lifts, 2.5))
+        out["forecast"][m][side] = {"cut": cut, "hit": hit, "base": base, "n": n, "holds": bool(low > 0)}
+Path("validation.json").write_text(json.dumps(out, indent=1))
+print(json.dumps(out["forecast"]))

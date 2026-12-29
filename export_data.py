@@ -136,6 +136,21 @@ TEAM, PAIRS = pair_table()
 ev = pd.read_csv("events.csv")
 FB = (ev["fastbreak"] * (ev["warriors"] == 1)).to_numpy()
 SHOT = (ev["shot"] * (ev["warriors"] == 1)).to_numpy()
+def lean():
+    """Each pair's turnover, three and rim tendency vs the team, computed exactly as in validate.py."""
+    cols = ev[["chance" if "chance" in ev else "shot", "shot", "three", "rim", "turnover"]].copy()
+    cols.iloc[:, 0] = 1
+    x = cols.to_numpy(float) * (ev["warriors"] == 1).to_numpy()[:, None]
+    def rates(v):
+        return np.array([v[4] / max(v[0], 1), v[2] / max(v[1], 1), v[3] / max(v[1], 1)]) * 100, np.array([v[0], v[1], v[1]])
+    base = rates(x.sum(0))[0]
+    out = {}
+    for p in combinations(ROSTER, 2):
+        r, n = rates(x[has(p)].sum(0))
+        out["|".join(sorted(p))] = dict(zip(("turnover", "three", "rim"), (n / (n + 300) * (r - base)).tolist()))
+    return out
+
+
 t = validate()
 w = t.chances / t.chances.sum()
 dx, dy = t.predicted - (w * t.predicted).sum(), t.actual - (w * t.actual).sum()
@@ -153,6 +168,7 @@ data = {
                    "miss": float((w * (t.predicted - t.actual + (w * t.actual).sum()).abs()).sum()),
                    "flat": float((w * dy.abs()).sum())},
     "subs": sub_check(),
+    "lean": lean(),
     "multi": json.loads(Path("validation.json").read_text()),  # from validate.py
     "fast": {"|".join(sorted(p)): float(100 * FB[has(p)].sum() / max(SHOT[has(p)].sum(), 1)) for p in combinations(ROSTER, 2)},
     "fastTeam": float(100 * FB.sum() / SHOT.sum()),
