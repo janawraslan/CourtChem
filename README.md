@@ -7,5 +7,8 @@ Which Warriors five-man combination creates the dynamic a game moment needs, and
 
 Run: `pip install pandas numpy && python export_data.py && python -m http.server`
 
+## Testing
+`python validate.py` downloads three seasons and writes `validation.json`; then run `python export_data.py`.
+
 ## Limits
-Pair chemistry did not predict later five-man net rating (r is about -0.19). Samples are small, free throws are excluded, and defense-to-skill links are coaching rules of thumb.
+Across 90 team-seasons, pair chemistry has a small signal for later lineup net rating (r about 0.10), better than picking top scorers but not clearly better than individual ratings. It cannot predict games. Free throws are excluded, and defense-to-skill links are coaching rules of thumb.

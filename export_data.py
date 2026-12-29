@@ -153,6 +153,7 @@ data = {
                    "miss": float((w * (t.predicted - t.actual + (w * t.actual).sum()).abs()).sum()),
                    "flat": float((w * dy.abs()).sum())},
     "subs": sub_check(),
+    "multi": json.loads(Path("validation.json").read_text()),  # from validate.py
     "fast": {"|".join(sorted(p)): float(100 * FB[has(p)].sum() / max(SHOT[has(p)].sum(), 1)) for p in combinations(ROSTER, 2)},
     "fastTeam": float(100 * FB.sum() / SHOT.sum()),
 }
