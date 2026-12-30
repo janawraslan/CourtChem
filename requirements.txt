@@ -1,4 +1,2 @@
-streamlit==1.69.0
 pandas
 numpy
-plotly
